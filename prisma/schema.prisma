@@ -1,0 +1,195 @@
+// Prisma schema for Resume Builder
+//
+// Design decisions:
+// - UUIDs as primary keys: portable, no sequential ID leakage in URLs
+// - Cascade deletes: deleting a user wipes all their data (GDPR-friendly)
+// - Section items use a `content` JSON field: allows new section types
+//   without schema migrations
+// - ResumeVersion stores full snapshots for simple version history
+// - Better Auth owns user/session/account/verification models
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Better Auth Models ───────────────────────────────────────────────────────
+
+model User {
+  id            String    @id
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  image         String?
+  avatarUrl     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  sessions Session[]
+  accounts Account[]
+  resumes  Resume[]
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  expiresAt DateTime
+  token     String   @unique
+  ipAddress String?
+  userAgent String?
+  userId    String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String
+  providerId            String
+  userId                String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@map("verification")
+}
+
+// ─── Resume Domain ────────────────────────────────────────────────────────────
+
+model Resume {
+  id         String  @id @default(uuid())
+  userId     String
+  title      String
+  slug       String  @unique
+  templateId String  @default("classic")
+  isPublic   Boolean @default(false)
+  themeColor String  @default("#4F46E5")
+  photoUrl   String?
+
+  fullName String?
+  jobTitle String?
+  email    String?
+  phone    String?
+  location String?
+  website  String?
+  linkedin String?
+  github   String?
+  summary  String? @db.Text
+
+  sections   ResumeSection[]
+  versions   ResumeVersion[]
+  pdfExports PdfExport[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([slug])
+  @@map("resume")
+}
+
+enum SectionType {
+  EXPERIENCE
+  EDUCATION
+  SKILLS
+  PROJECTS
+  CERTIFICATIONS
+  LANGUAGES
+  ACHIEVEMENTS
+  CUSTOM
+}
+
+model ResumeSection {
+  id           String      @id @default(uuid())
+  resumeId     String
+  type         SectionType
+  title        String
+  displayOrder Int
+  isVisible    Boolean     @default(true)
+
+  items ResumeSectionItem[]
+
+  resume Resume @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+
+  @@index([resumeId])
+  @@map("resume_section")
+}
+
+// JSON content supports heterogeneous section types without a table per type.
+// The application layer enforces the shape with Zod schemas per SectionType.
+model ResumeSectionItem {
+  id           String @id @default(uuid())
+  sectionId    String
+  displayOrder Int
+  content      Json
+
+  section ResumeSection @relation(fields: [sectionId], references: [id], onDelete: Cascade)
+
+  @@index([sectionId])
+  @@map("resume_section_item")
+}
+
+model ResumeVersion {
+  id        String   @id @default(uuid())
+  resumeId  String
+  label     String?
+  snapshot  Json
+  createdAt DateTime @default(now())
+
+  resume Resume @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+
+  @@index([resumeId])
+  @@map("resume_version")
+}
+
+// ─── Payments ─────────────────────────────────────────────────────────────────
+
+enum ExportStatus {
+  PENDING
+  PAID
+  EXPIRED
+}
+
+model PdfExport {
+  id              String       @id @default(uuid())
+  resumeId        String
+  userId          String
+  stripeSessionId String       @unique
+  status          ExportStatus @default(PENDING)
+  createdAt       DateTime     @default(now())
+
+  resume Resume @relation(fields: [resumeId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([resumeId])
+  @@map("pdf_export")
+}
